@@ -5,6 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 ![Tested: Aeza Helsinki](https://img.shields.io/badge/tested-Aeza%20Helsinki-blue)
 ![Ubuntu: 24.04](https://img.shields.io/badge/Ubuntu-24.04-orange)
+[![Telegram](https://img.shields.io/badge/Telegram-%40NeiroLeto-26A5E4?logo=telegram&logoColor=white)](https://t.me/NeiroLeto)
 
 Пошаговая инструкция как поставить Claude Code CLI на VPS (Aeza/Hetzner/DigitalOcean) и управлять им через Telegram-бота. Покрывает все подводные камни, на которые наступаешь на практике: блокировка Cloudflare для OAuth с datacenter IP, баги installer'а EdgeLab, истечение токена, autocompact-петля стоимостью $15 за 2 минуты, npm-перекрытие бинаря, orphan state-bug.
 
@@ -938,3 +939,7 @@ tail -f ~/.claude/storage/sync-memory.log
 - решения для других OS (Debian 12, Rocky/Alma, Arch);
 - альтернативы EdgeLab installer'у;
 - инсайты по работе с другими LLM-провайдерами через тот же gateway.
+
+## Автор
+
+[**@NeiroLeto**](https://t.me/NeiroLeto) — Telegram-канал про AI-автоматизации, Claude Code, агенты и боты. Разборы реальных кейсов: что я строю, что ломается, как чиню. Если этот гайд оказался полезен — подписывайся, там регулярно появляются такие же подробные разборы.
