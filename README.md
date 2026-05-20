@@ -1,123 +1,125 @@
-# Claude Code на VPS + управление через Telegram
+# Claude Code on VPS + Telegram control
 
-> Личный AI-ассистент с доступом к твоему серверу. Пишешь боту в Telegram — Claude Code заходит на VPS, читает логи, правит код, перезапускает сервисы.
+**🌐 English · [Русский](README.ru.md)**
+
+> A personal AI assistant with access to your server. You message the bot on Telegram — Claude Code SSHes into the VPS, reads logs, edits code, restarts services.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 ![Tested: Aeza Helsinki](https://img.shields.io/badge/tested-Aeza%20Helsinki-blue)
 ![Ubuntu: 24.04](https://img.shields.io/badge/Ubuntu-24.04-orange)
 [![Telegram](https://img.shields.io/badge/Telegram-%40NeiroLeto-26A5E4?logo=telegram&logoColor=white)](https://t.me/NeiroLeto)
 
-Пошаговая инструкция как поставить Claude Code CLI на VPS (Aeza/Hetzner/DigitalOcean) и управлять им через Telegram-бота. Покрывает все подводные камни, на которые наступаешь на практике: блокировка Cloudflare для OAuth с datacenter IP, баги installer'а EdgeLab, истечение токена, autocompact-петля стоимостью $15 за 2 минуты, npm-перекрытие бинаря, orphan state-bug.
+A step-by-step guide to installing the Claude Code CLI on a VPS (Aeza/Hetzner/DigitalOcean) and driving it from a Telegram bot. Covers every real-world gotcha: Cloudflare blocking OAuth from datacenter IPs, the EdgeLab installer's silent failures, token expiry, the autocompact loop that burned $15 in 2 minutes, npm shadowing the wrong binary, the orphan state-file bug.
 
-**Дата:** апрель 2026 (обновлено май 2026 — pre-flight refresh, `CC_SESSION_MAX_MB` против autocompact-петли, `runuser` вместо `su -`, расширенная диагностика на 4 проверки, `allowlist_group_ids` для групп)
-**Протестировано:** Aeza Helsinki, Ubuntu 24.04, VPS с 2 CPU / 2 GB RAM
-**Результат:** личный AI-ассистент в Telegram с доступом к серверу
+**Date:** April 2026 (updated May 2026 — pre-flight refresh, `CC_SESSION_MAX_MB` against autocompact loops, `runuser` instead of `su -`, four-check diagnostics, `allowlist_group_ids` for group chats)
+**Tested on:** Aeza Helsinki, Ubuntu 24.04, VPS with 2 CPU / 2 GB RAM
+**Outcome:** a personal AI assistant in Telegram with full access to your server
 
-## Содержание
+## Table of contents
 
-- [Зачем это нужно](#зачем-это-нужно)
-- [Два способа авторизации: что выбрать](#два-способа-авторизации-что-выбрать)
-- [Предупреждения перед стартом](#предупреждения-перед-стартом)
-- [Шаг 1: Подготовка VPS](#шаг-1-подготовка-vps)
-- [Шаг 2: Запуск EdgeLab installer](#шаг-2-запуск-edgelab-installer)
-- [Проблема А: Claude Code не установился](#проблема-а-claude-code-не-установился-на-шаге-4)
-- [Шаг 2.5: Полный доступ для Claude Code](#шаг-25-полный-доступ-для-claude-code-)
-- [Шаг 3: Настройка Telegram Gateway](#шаг-3-настройка-telegram-gateway)
-- [Шаг 4: Создание systemd сервиса](#шаг-4-создание-systemd-сервиса-вручную)
-- [Шаг 5: Подготовка директорий](#шаг-5-подготовка-директорий)
-- [Шаг 6: Авторизация (обход Cloudflare)](#шаг-6-авторизация-обход-блокировки-cloudflare)
-- [Шаг 7: Запуск сервиса](#шаг-7-запуск-сервиса)
-- [Шаг 8: Тест](#шаг-8-тест)
-- [Обслуживание](#обслуживание)
-  - [Автообновление токена + pre-flight refresh](#автообновление-токена-рекомендуется)
-  - [Диагностика когда бот молчит](#диагностика-бот-в-telegram-молчит--claude-exit-1)
-  - [Очистка сессии (`/reset force`)](#очистка-сессии-только-через-reset-force-не-rm-jsonl)
-  - [Мониторинг — алерт когда бот замолчит](#мониторинг--алерт-когда-бот-замолчит)
-- [Опционально: двусторонняя синхронизация памяти](#опционально-двусторонняя-синхронизация-базы-знаний)
+- [Why this is useful](#why-this-is-useful)
+- [Two authentication paths: which to pick](#two-authentication-paths-which-to-pick)
+- [Warnings before you start](#warnings-before-you-start)
+- [Step 1: Prepare the VPS](#step-1-prepare-the-vps)
+- [Step 2: Run the EdgeLab installer](#step-2-run-the-edgelab-installer)
+- [Problem A: Claude Code didn't install](#problem-a-claude-code-didnt-install-on-step-4)
+- [Step 2.5: Full access for Claude Code](#step-25-full-access-for-claude-code-)
+- [Step 3: Configure the Telegram gateway](#step-3-configure-the-telegram-gateway)
+- [Step 4: Create the systemd service](#step-4-create-the-systemd-service-manually)
+- [Step 5: Prepare directories](#step-5-prepare-directories)
+- [Step 6: Authorize (bypass Cloudflare)](#step-6-authorization-bypassing-the-cloudflare-block)
+- [Step 7: Start the service](#step-7-start-the-service)
+- [Step 8: Test](#step-8-test)
+- [Maintenance](#maintenance)
+  - [Auto token refresh + pre-flight refresh](#auto-token-refresh-recommended)
+  - [Diagnostics when the bot goes silent](#diagnostics-bot-on-telegram-is-silent--claude-exit-1)
+  - [Session cleanup (`/reset force`)](#session-cleanup-only-via-reset-force-not-rm-jsonl)
+  - [Monitoring — get pinged when the bot dies](#monitoring--get-pinged-when-the-bot-dies)
+- [Optional: bidirectional knowledge-base sync](#optional-bidirectional-knowledge-base-sync)
 
-> ⚠️ **Дисклеймер.** Гайд про использование собственного аккаунта Claude Pro/API с собственного VPS — это легитимный сценарий в рамках Anthropic ToS. Описанные обходы касаются исключительно технических ограничений Cloudflare для datacenter ASN на OAuth-эндпоинте, не нарушают платежные модели или лимиты.
-
----
-
-## Зачем это нужно
-
-**Для кого:** есть VPS на Linux, Mac который включается хотя бы раз в несколько часов (нужен для обновления credentials — `accessToken` живёт ~8 часов, hourly LaunchAgent + pre-flight refresh держат токен на VPS свежим автоматически), базовое знание терминала.
-
-**Зачем это нужно:**
-- Пишешь боту «проверь логи дайджеста» — он заходит на сервер и отвечает
-- Пишешь «перезапусти бота» — перезапускает
-- Пишешь «что сломалось» — читает логи, анализирует, объясняет
-- Пишешь «исправь вот эту ошибку» — открывает файл на сервере и правит, не просто советует
-- VPS всегда онлайн — бот доступен даже когда Mac спит (при условии что токен обновился до отключения)
-- Работал дома на MacBook, уехал — продолжаешь с телефона: база знаний и контекст о проектах можно настроить синхронизацию **автоматически каждые 2 часа в обе стороны** — это опциональный раздел в конце гайда
-
-**Где ломается официальный гайд от EdgeLab:**
-- Installer EdgeLab падает молча на шаге установки Claude Code — не говорит почему
-- `claude auth login` возвращает 403 без объяснений — Cloudflare блокирует OAuth с IP дата-центров
-- OAuth `accessToken` истекает каждые ~8 часов, бот перестаёт отвечать
-- Не объясняется выбор способа авторизации: официальный API ключ (платный) или синхронизация токена с Mac (бесплатно в рамках Pro) — разница в стоимости и зависимостях принципиальная
-
-**Что решает этот гайд:**
-- Разбирает каждое место где ломается и как обойти
-- Описывает оба способа авторизации: через Mac Keychain (бесплатно) и через API ключ (платно, но без зависимости от Mac)
-- Настраивает автообновление токена чтобы бот не падал
+> ⚠️ **Disclaimer.** This guide is about using your own Claude Pro/API account from your own VPS — a legitimate use case under Anthropic's ToS. The workarounds described concern purely the technical Cloudflare restrictions on the OAuth endpoint for datacenter ASNs; they don't bypass billing or rate limits.
 
 ---
 
-## Два способа авторизации: что выбрать
+## Why this is useful
 
-Прежде чем идти дальше — важный выбор. Есть два подхода, и они принципиально отличаются по стоимости и сложности:
+**Who this is for:** you have a Linux VPS, a Mac that comes online at least every few hours (needed for refreshing credentials — the `accessToken` lives ~8 hours, and the hourly LaunchAgent + pre-flight refresh keep the token on the VPS fresh automatically), and basic terminal skills.
 
-| | **LaunchAgent + Keychain** | **Anthropic API ключ** |
+**Why you'd want this:**
+- Message the bot: "check the digest logs" — it SSHes in and replies
+- "restart the bot" — it does
+- "what broke?" — it reads logs, analyzes, explains
+- "fix this error" — it opens the file on the server and edits, not just advises
+- The VPS is always online — the bot is available even when your Mac is asleep (provided the token was refreshed before shutdown)
+- Working from home on a MacBook, you leave — keep working from your phone: the knowledge base and project context can sync **automatically every 2 hours in both directions** — see the optional section at the end
+
+**Where the official EdgeLab guide breaks down:**
+- The EdgeLab installer silently fails on the Claude Code install step — doesn't say why
+- `claude auth login` returns 403 with no explanation — Cloudflare blocks OAuth from datacenter IPs
+- The OAuth `accessToken` expires every ~8 hours and the bot stops responding
+- It doesn't explain the authorization choice: official API key (paid) vs token sync from Mac (free with Pro) — the trade-off in cost and dependencies is significant
+
+**What this guide fixes:**
+- Walks through every place that breaks and how to get around it
+- Documents both authorization paths: Mac Keychain (free) and API key (paid, but Mac-independent)
+- Sets up automatic token refresh so the bot doesn't die
+
+---
+
+## Two authentication paths: which to pick
+
+Before going further — an important choice. Two approaches, fundamentally different in cost and complexity:
+
+| | **LaunchAgent + Keychain** | **Anthropic API key** |
 |---|---|---|
-| Стоимость | Входит в Claude Pro ($20/мес) | Дополнительно по токенам (+$5–25/мес) |
-| Нужен Mac | Да (для автообновления токена) | Нет |
-| Сложность | Средняя (этот гайд) | Простая |
-| Зависимость | Mac должен быть включён и в сети | Не зависит ни от чего |
+| Cost | Included in Claude Pro ($20/mo) | Additional per-token usage (+$5–25/mo) |
+| Mac required | Yes (for token refresh) | No |
+| Complexity | Medium (this guide) | Simple |
+| Dependencies | Mac must be online | Independent |
 
-**Почему нельзя просто авторизоваться на VPS через `claude auth login`?**
+**Why can't you just authorize on the VPS with `claude auth login`?**
 
-Мы проверяли это на практике. Команда запускается, генерирует URL — ты авторизуешься в браузере, получаешь код. Но когда VPS пытается обменять этот код на токены через `https://claude.ai/oauth/token` — получает **403**. Cloudflare блокирует все запросы к OAuth-эндпоинту с IP дата-центров (Aeza, Hetzner, DigitalOcean, AWS и др.). Это не персональный бан конкретного IP — это ограничение для всего диапазона датацентровых ASN.
+We tested this. The command runs, generates a URL — you authorize in your browser, get a code. But when the VPS tries to exchange that code for tokens at `https://claude.ai/oauth/token` — it gets a **403**. Cloudflare blocks every request to that OAuth endpoint from datacenter IP ranges (Aeza, Hetzner, DigitalOcean, AWS, etc.). It's not a per-IP ban — it's a blanket restriction for all datacenter ASNs.
 
 ```bash
-# Проверка: с VPS
+# Test from the VPS:
 curl -X POST https://claude.ai/oauth/token
 # → 403 Forbidden
 ```
 
-Даже если доставить код на VPS через SSH-туннель — токены не получить. OAuth endpoint возвращает 403 на запросы с IP дата-центров.
+Even if you tunnel the code over SSH to the VPS — the token exchange still fails. The OAuth endpoint returns 403 for any datacenter IP.
 
-**Итог:** Anthropic намеренно разрешает OAuth только с residential IP (домашний интернет, мобильный). Именно поэтому Mac нужен не для «первой авторизации», а для постоянного обслуживания токена.
+**Bottom line:** Anthropic deliberately restricts OAuth to residential IPs (home internet, mobile). That's why you need a Mac not for "first-time authorization" but for ongoing token maintenance.
 
 ---
 
-### Вариант А: LaunchAgent + Keychain (описан в этом гайде)
+### Option A: LaunchAgent + Keychain (this guide)
 
-Mac берёт свежий токен из Keychain и копирует на VPS. `accessToken` живёт ~8 часов — скрипт обновляет раз в час, а pre-flight refresh форсирует новый токен если в Keychain уже что-то близкое к истечению. Бот не падает.
+The Mac grabs the fresh token from Keychain and copies it to the VPS. The `accessToken` lives ~8 hours — the script refreshes hourly, and pre-flight refresh forces a new token if Keychain has something close to expiry. The bot stays alive.
 
-**Плюсы:** бесплатно в рамках Claude Pro
-**Минусы:** Mac должен быть в сети хотя бы раз в ~8 часов (на практике — раз в день, потому что pre-flight refresh каждый час всё равно сохранит токен живым). Если Mac в полном offline дольше ~8 часов после последнего обновления — `accessToken` на VPS истечёт, бот замолчит до возвращения Mac в сеть.
+**Pros:** free with Claude Pro
+**Cons:** Mac must come online at least every ~8 hours (in practice, once a day works fine because pre-flight refresh every hour keeps the token alive). If the Mac is fully offline for more than ~8 hours after the last update, the `accessToken` on the VPS expires and the bot goes silent until the Mac is back online.
 
-### Вариант Б: Anthropic API ключ
+### Option B: Anthropic API key
 
-Альтернатива без зависимости от Mac. Один раз прописываешь ключ в systemd-сервис — и он не протухает никогда.
+A Mac-independent alternative. Set the key in the systemd service once — it never expires.
 
-**Плюсы:** полная автономность  
-**Минусы:** отдельная оплата сверх Claude Pro. Стоимость Claude Sonnet 4.6:
+**Pros:** fully autonomous
+**Cons:** separate billing on top of Claude Pro. Claude Sonnet 4.6 pricing:
 
-| Использование | Токенов/месяц | Доп. стоимость |
+| Usage | Tokens/month | Extra cost |
 |---|---|---|
-| Лёгкое (10–20 сообщ/день) | ~3M | ~$6–9/мес |
-| Среднее (50 сообщ/день) | ~8M | ~$20–25/мес |
-| Агент с файлами | ~20M+ | ~$50+/мес |
+| Light (10–20 msgs/day) | ~3M | ~$6–9/mo |
+| Medium (50 msgs/day) | ~8M | ~$20–25/mo |
+| Agent with files | ~20M+ | ~$50+/mo |
 
-> ⚠️ Claude Code — агент с инструментами (чтение файлов, bash, правка кода). Каждый «ответ» внутри содержит 3–5 вызовов модели. Простое «что сломалось?» может стоить 5–10k токенов.
+> ⚠️ Claude Code is an agent with tools (file read, bash, code editing). Every "reply" internally makes 3–5 model calls. A simple "what broke?" can cost 5–10k tokens.
 
-**Настройка API ключа** (вместо OAuth — если выбрал этот путь):
+**Setting up the API key** (instead of OAuth — if you choose this path):
 
 ```bash
-# Получи ключ: console.anthropic.com → API Keys → Create Key
-# Добавь в сервис:
+# Get the key: console.anthropic.com → API Keys → Create Key
+# Add it to the service:
 systemctl edit claude-gateway --force
 ```
 
@@ -132,152 +134,152 @@ systemctl daemon-reload && systemctl restart claude-gateway
 
 ---
 
-**Этот гайд описывает Вариант А** — LaunchAgent + Keychain. Если Mac у тебя почти всегда включён и в сети — это оптимальный выбор: платить дополнительно не нужно.
+**This guide covers Option A** — LaunchAgent + Keychain. If your Mac is almost always on and online, this is the optimal choice: no extra billing needed.
 
 ---
 
-## Предупреждения перед стартом
+## Warnings before you start
 
-> ⚠️ **Авторизация на VPS не работает стандартным способом**  
-> Cloudflare блокирует OAuth-обмен токенов с IP дата-центров (Aeza, Hetzner, DigitalOcean и др.).  
-> Команда `claude auth login` упадёт с ошибкой 403 при попытке обменять код на токены.  
-> **Решение:** перенос credentials с авторизованного Mac/ПК (описано в Шаге 6).
+> ⚠️ **VPS authorization doesn't work the standard way**
+> Cloudflare blocks the OAuth token exchange from datacenter IPs (Aeza, Hetzner, DigitalOcean and others).
+> `claude auth login` will fail with a 403 when exchanging the code for tokens.
+> **Solution:** transfer credentials from an already-authorized Mac/PC (Step 6).
 
-> ⚠️ **UFW разрывает SSH на шаге установки**  
-> EdgeLab installer сбрасывает правила UFW — SSH переподключается автоматически, это нормально.
+> ⚠️ **UFW kills your SSH during install**
+> The EdgeLab installer resets UFW rules — SSH disconnects, just reconnect. Normal.
 
 ---
 
-## Шаг 1: Подготовка VPS
+## Step 1: Prepare the VPS
 
-**Добавь SSH-ключ с Mac на VPS** (если ещё не сделано — без этого автообновление токена и синхронизация памяти не заработают):
+**Add an SSH key from Mac to the VPS** (if you haven't already — without this, automatic token refresh and memory sync won't work):
 
 ```bash
-# На Mac:
-ssh-copy-id -i ~/.ssh/id_ed25519.pub root@IP_АДРЕС
-# Если ключа нет: ssh-keygen -t ed25519 -C "mac" — и затем ssh-copy-id
+# On the Mac:
+ssh-copy-id -i ~/.ssh/id_ed25519.pub root@VPS_IP
+# No key yet: ssh-keygen -t ed25519 -C "mac" — then ssh-copy-id
 ```
 
-> ⚠️ **Если SSH на VPS работает на нестандартном порту** (security hardening — рекомендуется):
-> добавь алиас в `~/.ssh/config`, чтобы дальше в гайде команды `ssh root@IP_АДРЕС` работали без правок:
+> ⚠️ **If SSH on your VPS runs on a non-standard port** (security hardening — recommended):
+> add an alias in `~/.ssh/config` so the `ssh root@VPS_IP` commands later in this guide work unchanged:
 > ```
 > Host vps
->     HostName IP_АДРЕС
+>     HostName VPS_IP
 >     Port 2222
 >     User root
 >     IdentityFile ~/.ssh/id_ed25519
 > ```
-> После этого `ssh vps` эквивалентно `ssh -p 2222 -i ~/.ssh/id_ed25519 root@IP_АДРЕС`. В bash-скриптах гайда (`update-vps-credentials.sh`, `sync-memory-to-vps.sh`) удобнее задать переменную `SSH_PORT=2222` в начале и прокидывать её во все `ssh -p $SSH_PORT ...` — так скрипт остаётся переносимым.
+> After this, `ssh vps` is equivalent to `ssh -p 2222 -i ~/.ssh/id_ed25519 root@VPS_IP`. In the bash scripts in this guide (`update-vps-credentials.sh`, `sync-memory-to-vps.sh`), it's cleaner to set a `SSH_PORT=2222` variable at the top and pass it as `ssh -p $SSH_PORT ...` everywhere — keeps the script portable.
 
 ```bash
-# Подключаемся
-ssh root@IP_АДРЕС
+# Connect
+ssh root@VPS_IP
 
-# Обновляемся
+# Update
 apt update && apt upgrade -y
 
-# Нужные утилиты
+# Required utilities
 apt install -y tmux curl git
 ```
 
 ---
 
-## Шаг 2: Запуск EdgeLab installer
+## Step 2: Run the EdgeLab installer
 
 ```bash
 curl -fsSL https://guides.edgelab.su/scripts/setup.sh | bash
 ```
 
-Installer установит: Node.js 22, Python 3.12, Claude Code CLI, jarvis-telegram-gateway.
+The installer installs: Node.js 22, Python 3.12, Claude Code CLI, jarvis-telegram-gateway.
 
-**Что происходит в процессе:**
+**What happens during the run:**
 
-- Шаги 1–7: устанавливаются зависимости
-- **Шаг 4 может зависнуть или упасть** — баг (см. ниже, Проблема А)
-- **Шаг 8: UFW сбрасывает правила → SSH обрывается** — это нормально, переподключайся
+- Steps 1–7: dependencies are installed
+- **Step 4 may hang or fail** — a known bug (see Problem A below)
+- **Step 8: UFW resets rules → SSH disconnects** — this is normal, reconnect
 
-После обрыва SSH переподключись и проверь:
+After SSH reconnects, verify:
 
 ```bash
-systemctl status ssh  # должен быть active
+systemctl status ssh  # should be active
 
-# Убедись что пользователь edgelab создан — без него все следующие шаги сломаются:
+# Make sure the edgelab user exists — without it, everything after this fails:
 id edgelab
-# Должно вывести: uid=1000(edgelab) ...
-# Если "no such user" — installer упал раньше, создай вручную:
+# Should print: uid=1000(edgelab) ...
+# If "no such user" — installer crashed earlier, create manually:
 # useradd -m -s /bin/bash edgelab
 ```
 
-**Шаг 9 (systemd-сервис) installer запустить не успевает** — создадим вручную в Шаге 4.
+**Step 9 (the systemd service) won't get to run** — we'll create it manually in Step 4.
 
 ---
 
-## Проблема А: Claude Code не установился на шаге 4
+## Problem A: Claude Code didn't install on step 4
 
-**Симптом:** `claude: command not found` после установки.
+**Symptom:** `claude: command not found` after the installer finishes.
 
-**Причина:** EdgeLab запускает installer Anthropic через `/bin/sh`, но там bash-синтаксис — падает молча.
+**Cause:** EdgeLab launches the Anthropic installer through `/bin/sh`, but the installer uses bash syntax — silently dies.
 
-**Решение — установить Claude Code вручную:**
+**Fix — install Claude Code manually:**
 
 ```bash
-# Переключаемся на пользователя edgelab
+# Switch to the edgelab user
 su - edgelab
 
-# Устанавливаем npm prefix (без этого — ошибка EACCES)
+# Set npm prefix (without this — EACCES error)
 npm config set prefix ~/.local
 
-# Устанавливаем Claude Code
+# Install Claude Code
 npm install -g @anthropic-ai/claude-code
 
-# Добавляем в PATH
+# Add to PATH
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
 source ~/.bashrc
 
-# Проверяем
+# Verify
 claude --version
-# Должно вывести: claude 2.x.x
+# Should print: claude 2.x.x
 
-exit  # возвращаемся в root
+exit  # back to root
 ```
 
 ---
 
-## Шаг 2.5: Полный доступ для Claude Code ⚠️
+## Step 2.5: Full access for Claude Code ⚠️
 
-> ⚠️ **Без этого Claude Code не сможет работать с системными файлами на VPS**  
-> По умолчанию пользователь `edgelab` не имеет прав на установку пакетов, управление сервисами и редактирование файлов вне своей домашней директории. Claude Code будет падать с `Permission denied` в половине задач.
+> ⚠️ **Without this, Claude Code can't touch system files on the VPS**
+> By default the `edgelab` user can't install packages, manage services, or edit files outside its home directory. Claude Code will hit `Permission denied` in half its tasks.
 
-**Решение — дать edgelab полный sudo без пароля:**
+**Fix — give edgelab full passwordless sudo:**
 
 ```bash
 echo "edgelab ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers
 ```
 
-**Проверка:**
+**Verify:**
 
 ```bash
 runuser -u edgelab -- bash -c 'sudo ls /root'
-# Должен показать содержимое /root без запроса пароля
+# Should list /root with no password prompt
 ```
 
-> 💡 **Почему `runuser`, а не `su - edgelab -s /bin/bash -c '...'`?**
-> `runuser` корректно меняет `$HOME` на `/home/edgelab`, что критично для команд работающих с credentials (`claude` ищет `.credentials.json` в `$HOME/.claude/`). `su -` тоже меняет HOME, но требует валидной shell для `edgelab`, а `runuser` дешевле и не зависит от PAM. На современных дистрибутивах (Ubuntu 22.04+) `runuser` — рекомендуемый способ запуска команд от другого пользователя из root-скриптов.
+> 💡 **Why `runuser` instead of `su - edgelab -s /bin/bash -c '...'`?**
+> `runuser` correctly sets `$HOME` to `/home/edgelab`, which is critical for any command that touches credentials (`claude` looks for `.credentials.json` in `$HOME/.claude/`). `su -` also changes HOME but requires a valid shell for `edgelab`, while `runuser` is cheaper and doesn't depend on PAM. On modern distros (Ubuntu 22.04+) `runuser` is the recommended way to run commands as another user from root scripts.
 
-> Это нужно сделать **один раз** сразу после создания пользователя edgelab. Если пропустить — Claude Code не сможет: редактировать конфиги в `/etc/`, управлять systemd сервисами, устанавливать пакеты через apt, читать логи в `/var/log/`.
+> Do this **once** right after the edgelab user is created. Skip it, and Claude Code won't be able to: edit configs in `/etc/`, control systemd services, install packages via apt, or read logs in `/var/log/`.
 
 ---
 
-## Шаг 3: Настройка Telegram Gateway
+## Step 3: Configure the Telegram gateway
 
-Бот уже установлен в `/home/edgelab/claude-gateway/`. Настраиваем:
+The bot is already installed at `/home/edgelab/claude-gateway/`. Configure it:
 
 ```bash
-# Создаём/редактируем конфиг
+# Create/edit the config
 cat > /home/edgelab/claude-gateway/config.json << 'EOF'
 {
-  "telegram_bot_token": "ТВОЙ_ТОКЕН_БОТА",
-  "allowlist_user_ids": [ТВОЙ_TELEGRAM_ID],
+  "telegram_bot_token": "YOUR_BOT_TOKEN",
+  "allowlist_user_ids": [YOUR_TELEGRAM_ID],
   "allowlist_group_ids": [],
   "model": "sonnet",
   "timeout": 300,
@@ -289,23 +291,23 @@ EOF
 chown edgelab:edgelab /home/edgelab/claude-gateway/config.json
 ```
 
-**Где взять Telegram ID:** напиши @userinfobot — он ответит твой ID.
-**Бот-токен:** получи у @BotFather командой `/newbot`.
+**Where to get your Telegram ID:** message @userinfobot — it replies with your ID.
+**Bot token:** create one via @BotFather with `/newbot`.
 
-> 💡 **Зачем `allowlist_group_ids`?**
-> Поле `allowlist_user_ids` разрешает писать боту только тебе в личке. Если хочешь использовать бота в групповом чате (например, помощник в семейном чате или рабочей группе) — добавь chat_id группы сюда:
+> 💡 **Why `allowlist_group_ids`?**
+> `allowlist_user_ids` only allows you to DM the bot. To use it in a group chat (a family chat, a team room), add the group's chat_id here:
 > ```json
 > "allowlist_group_ids": [-1001234567890]
 > ```
-> chat_id группы можно получить через `@userinfobot`, добавив его временно в нужную группу и написав `/id`. У групповых чатов id всегда отрицательный (для супергрупп — начинается с `-100`). Пустой массив `[]` = бот игнорирует все группы и работает только в личке (безопасный default).
+> You can grab the group's chat_id via `@userinfobot` — temporarily add it to the group and message `/id`. Group chat IDs are always negative (supergroups start with `-100`). Empty array `[]` = the bot ignores all groups and only works in DMs (safe default).
 >
-> ⚠️ **Telegram privacy mode для групп**: чтобы бот видел *все* сообщения в группе, а не только команды (`/start`, упоминания) — в BotFather выключи Privacy Mode (`/setprivacy → Disable`). Изменение применяется только при следующем добавлении бота в группу — если бот уже там, удали и добавь заново.
+> ⚠️ **Telegram privacy mode for groups**: for the bot to see *every* message in a group (not only commands like `/start` and mentions), turn off Privacy Mode in BotFather (`/setprivacy → Disable`). The change only takes effect the next time the bot is added to a group — if the bot is already there, remove and re-add it.
 
 ---
 
-## Шаг 4: Создание systemd сервиса (вручную)
+## Step 4: Create the systemd service (manually)
 
-Installer не успел создать сервис — делаем сами:
+The installer didn't get to create the service — we do it ourselves:
 
 ```bash
 cat > /etc/systemd/system/claude-gateway.service << 'EOF'
@@ -336,61 +338,61 @@ systemctl daemon-reload
 systemctl enable claude-gateway
 ```
 
-Пока не запускай — сначала нужна авторизация.
+Don't start it yet — authorization comes first.
 
-> ⚠️ **Что делает `CC_SESSION_MAX_MB=3` и зачем это критично**
+> ⚠️ **What `CC_SESSION_MAX_MB=3` does and why it's critical**
 >
-> Claude Code держит всю историю сессии в `~/.claude/projects/<workspace>/<sid>.jsonl`. При достижении ~200k токенов контекста (примерно 3 МБ jsonl) запускается **autocompact** — модель регенерирует summary всей истории. Стоит это ~$3.75 за один autocompact. Если jsonl продолжает расти после autocompact (например, бот висит в долгом разговоре и не получает `/reset`), autocompact срабатывает повторно — наблюдали инцидент, когда 4 autocompact подряд за 2 минуты сожгли $15.
+> Claude Code keeps the full session history in `~/.claude/projects/<workspace>/<sid>.jsonl`. When it hits ~200k tokens of context (about 3 MB of jsonl), **autocompact** kicks in — the model regenerates a summary of the full history. That costs ~$3.75 per autocompact. If the jsonl keeps growing after autocompact (e.g. the bot is in a long conversation and no `/reset` happens), autocompact fires again — we've observed 4 autocompacts back-to-back in 2 minutes burning $15.
 >
-> `CC_SESSION_MAX_MB=3` — это hard cap в `gateway.py`. При превышении бот отвечает в TG «Контекст переполнен, /reset force» и **не дёргает claude вообще** — никакой autocompact-петли возникнуть не может. Цифра 3 МБ — компромисс: соответствует ~60-80% от autocompact threshold, чтобы успеть среагировать до того, как Claude начнёт компактить сам.
+> `CC_SESSION_MAX_MB=3` is a hard cap in `gateway.py`. When exceeded, the bot replies "Context full, /reset force" in Telegram and **never invokes claude** — the autocompact loop can't happen. The 3 MB number is a compromise: about 60–80% of the autocompact threshold, so you can react before Claude starts compacting on its own.
 >
-> Если в твоём форке gateway.py этой переменной нет — нужно либо обновить gateway.py до текущей версии, либо вручную добавить проверку размера jsonl перед вызовом claude:
+> If your fork of gateway.py doesn't have this variable — either update gateway.py to current, or add a size check before invoking claude:
 > ```python
 > import pathlib
 > def _get_session_jsonl_size(sid: str) -> int:
->     # вернуть размер файла в байтах или 0
+>     # return file size in bytes, or 0
 >     for p in pathlib.Path.home().joinpath('.claude/projects').rglob(f'{sid}.jsonl'):
 >         return p.stat().st_size
 >     return 0
 >
-> # в process_update, перед invoke_claude:
+> # in process_update, before invoke_claude:
 > max_mb = int(os.environ.get('CC_SESSION_MAX_MB', 0))
 > if max_mb and _get_session_jsonl_size(sid) > max_mb * 1024 * 1024:
->     reply('Контекст переполнен, /reset force')
+>     reply('Context full, /reset force')
 >     return
 > ```
-> Альтернатива (если редактировать код gateway не хочешь) — cron-скрипт, который каждые 5 минут проверяет размер активного jsonl и при превышении шлёт тебе в TG алерт «пора `/reset force`». Хуже, но работает.
+> Alternative (if you don't want to touch gateway code) — a cron script that checks the active jsonl size every 5 minutes and pings you on Telegram when "time to `/reset force`". Worse, but works.
 
 ---
 
-## Шаг 5: Подготовка директорий
+## Step 5: Prepare directories
 
 ```bash
-# Директория Claude Code
+# Claude Code directory
 mkdir -p /home/edgelab/.claude
 chown -R edgelab:edgelab /home/edgelab/.claude
 
-# Директория для базы знаний (синхронизируется с Mac)
+# Knowledge-base directory (synced with the Mac)
 mkdir -p /home/edgelab/claude_memory
 chown edgelab:edgelab /home/edgelab/claude_memory
 ```
 
 ---
 
-## Шаг 6: Авторизация (обход блокировки Cloudflare)
+## Step 6: Authorization (bypassing the Cloudflare block)
 
-> ⚠️ Это ключевой шаг. Стандартный `claude auth login` **не работает** с VPS-IP.
+> ⚠️ This is the key step. The standard `claude auth login` **does not work** from a VPS IP.
 
-**Способ: скопировать credentials с уже авторизованного Mac.**
+**Approach: copy credentials from an already-authorized Mac.**
 
-### На Mac (в терминале):
+### On the Mac (in your terminal):
 
 ```bash
-# Читаем credentials из Keychain
+# Read credentials from Keychain
 CREDS=$(security find-generic-password -s "Claude Code-credentials" -a "$USER" -w)
 
-# Передаём на VPS
-ssh root@IP_АДРЕС "
+# Push to the VPS
+ssh root@VPS_IP "
   mkdir -p /home/edgelab/.claude
   echo '$CREDS' > /home/edgelab/.claude/.credentials.json
   chown edgelab:edgelab /home/edgelab/.claude/.credentials.json
@@ -399,31 +401,31 @@ ssh root@IP_АДРЕС "
 "
 ```
 
-### Проверка на VPS:
+### Verify on the VPS:
 
 ```bash
-runuser -u edgelab -- bash -c 'echo "скажи привет" | /home/edgelab/.local/bin/claude --print 2>&1'
-# Должен ответить: Привет!
-# Если 401 Invalid authentication credentials — credentials не скопировались, повтори шаг
+runuser -u edgelab -- bash -c 'echo "say hi" | /home/edgelab/.local/bin/claude --print 2>&1'
+# Should reply: Hi!
+# If 401 Invalid authentication credentials — credentials didn't copy, retry the step
 ```
 
-> ⚠️ **Важно: указывай абсолютный путь `/home/edgelab/.local/bin/claude`, а не короткое `claude`**
+> ⚠️ **Important: use the absolute path `/home/edgelab/.local/bin/claude`, not the short `claude`**
 >
-> Если на VPS параллельно запущен другой агент (например, Hermes, n8n) и кто-то под root сделает `npm install -g @anthropic-ai/claude-code` — npm создаст симлинк `/usr/bin/claude`, который окажется в PATH **раньше** `/home/edgelab/.local/bin/claude`. Команда `claude` начнёт указывать на root-инсталляцию, которая не видит credentials `edgelab` ($HOME другой). В логе появится загадочное `Not logged in` хотя `.credentials.json` на месте.
+> If another agent is running on the VPS in parallel (Hermes, n8n) and someone under root runs `npm install -g @anthropic-ai/claude-code` — npm creates a `/usr/bin/claude` symlink that ends up in PATH **before** `/home/edgelab/.local/bin/claude`. The `claude` command will start pointing at the root install, which doesn't see edgelab's credentials (different $HOME). The log will show a mysterious `Not logged in` even though `.credentials.json` is right there.
 >
-> Правило: во всех скриптах, обёртках и делегаторах используй **абсолютный путь** `/home/edgelab/.local/bin/claude`. Если уже наступил на эти грабли — удали мусорную root-инсталляцию: `npm uninstall -g @anthropic-ai/claude-code && rm -f /usr/bin/claude`.
+> Rule: in all scripts, wrappers, and delegators, use the **absolute path** `/home/edgelab/.local/bin/claude`. If you've already stepped on this — remove the stray root install: `npm uninstall -g @anthropic-ai/claude-code && rm -f /usr/bin/claude`.
 
 ---
 
-## Шаг 7: Запуск сервиса
+## Step 7: Start the service
 
 ```bash
 systemctl start claude-gateway
 systemctl status claude-gateway
-# должен быть: active (running)
+# should be: active (running)
 ```
 
-Логи:
+Logs:
 
 ```bash
 journalctl -u claude-gateway -f
@@ -431,50 +433,50 @@ journalctl -u claude-gateway -f
 
 ---
 
-## Шаг 8: Тест
+## Step 8: Test
 
-Напиши своему боту в Telegram: `привет`  
-Должен ответить Claude.
+Message your bot on Telegram: `hi`
+Claude should reply.
 
 ---
 
-## Обслуживание
+## Maintenance
 
-### Автообновление токена (рекомендуется)
+### Auto token refresh (recommended)
 
-**Сколько живёт токен на практике.** В `.credentials.json` хранятся два токена:
-- `accessToken` — живёт **~8 часов** от момента выпуска (это стандартный OAuth bearer-token Anthropic);
-- `refreshToken` — живёт неделями/месяцами, используется для получения нового `accessToken`.
+**How long the token actually lives.** `.credentials.json` stores two tokens:
+- `accessToken` — lives **~8 hours** from the moment it's issued (this is Anthropic's standard OAuth bearer token);
+- `refreshToken` — lives for weeks/months, used to obtain a fresh `accessToken`.
 
-Claude Code SDK на Mac обновляет `accessToken` автоматически при работе: видит что текущий близок к истечению — дёргает refresh-endpoint, кладёт свежий в Keychain. **На VPS этот механизм не работает** (Cloudflare блокирует refresh-endpoint с datacenter ASN). Поэтому Mac играет роль «обновлятеля»: раз в час забирает свежий токен из Keychain и копирует на VPS.
+The Claude Code SDK on Mac refreshes the `accessToken` automatically as it works: it sees the current one is close to expiry, hits the refresh endpoint, drops a fresh one into Keychain. **This mechanism doesn't work on the VPS** (Cloudflare blocks the refresh endpoint from datacenter ASNs). So the Mac plays the "refresher" role: hourly it grabs the fresh token from Keychain and copies it to the VPS.
 
-> ⚠️ **Тонкость, которая ломает hourly sync**: если Mac давно (>8 часов) не использовал Claude Code, в Keychain лежит уже протухший `accessToken`. Скрипт обновления тупо возьмёт его и зальёт мёртвый токен на VPS. Бот замолчит до следующей твоей сессии Claude Code на Mac. **Решение — pre-flight refresh:** перед чтением Keychain проверяем `expiresAt`, и если осталось <30 минут — форсируем refresh локально через `claude --print` (это дешёвый запрос ~$0.001 на Haiku, который заставит SDK обновить Keychain). Скрипт ниже включает эту логику.
+> ⚠️ **The subtle catch that breaks hourly sync**: if the Mac hasn't used Claude Code in over 8 hours, Keychain holds an already-expired `accessToken`. The update script blindly grabs it and pushes the dead token to the VPS. The bot stays silent until your next Claude Code session on the Mac. **Solution — pre-flight refresh:** before reading Keychain, check `expiresAt`; if less than 30 minutes remain, force a refresh locally with `claude --print` (a cheap ~$0.001 Haiku request that forces the SDK to refresh Keychain). The script below includes this logic.
 
-Чтобы не обновлять вручную — настрой LaunchAgent на Mac:
+To avoid doing this by hand — configure a LaunchAgent on your Mac:
 
-**Скрипт** `~/.claude/scripts/update-vps-credentials.sh`:
+**Script** `~/.claude/scripts/update-vps-credentials.sh`:
 
 ```bash
 #!/bin/bash
 LOG="$HOME/.claude/storage/vps-credentials-update.log"
-VPS="root@IP_АДРЕС"
-SSH_PORT="${SSH_PORT:-22}"           # на нашем VPS — 2222, см. Шаг 1
+VPS="root@VPS_IP"
+SSH_PORT="${SSH_PORT:-22}"           # if your VPS uses a non-standard port (see Step 1)
 SSH_KEY="$HOME/.ssh/id_ed25519"
 VPS_CREDS="/home/edgelab/.claude/.credentials.json"
-CLAUDE_BIN="/opt/homebrew/bin/claude"  # путь на Mac (Apple Silicon Homebrew);
+CLAUDE_BIN="/opt/homebrew/bin/claude"  # Mac path (Apple Silicon Homebrew);
                                         # Intel Mac: /usr/local/bin/claude
 
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $1" >> "$LOG"; }
 
 CREDS=$(security find-generic-password -s "Claude Code-credentials" -a "$USER" -w 2>/dev/null)
 if [ -z "$CREDS" ]; then
-    log "ERROR: credentials не найдены в Keychain"
+    log "ERROR: credentials not found in Keychain"
     exit 1
 fi
 
-# Pre-flight refresh: если accessToken протух или истекает <30 мин —
-# форсируем refresh через локальный claude (он сам обновит Keychain).
-# Без этого hourly sync зальёт на VPS просроченный токен.
+# Pre-flight refresh: if accessToken is expired or expires in <30 min —
+# force a refresh via local claude (it'll update Keychain itself).
+# Without this, hourly sync would push an expired token to the VPS.
 EXPIRES_MS=$(echo "$CREDS" | /usr/bin/python3 -c "
 import json, sys
 try: print(json.loads(sys.stdin.read())['claudeAiOauth']['expiresAt'])
@@ -484,7 +486,7 @@ NOW_MS=$(( $(date +%s) * 1000 ))
 THRESHOLD_MS=$(( 30 * 60 * 1000 ))
 if [ "$EXPIRES_MS" -lt $(( NOW_MS + THRESHOLD_MS )) ]; then
     MINS_LEFT=$(( (EXPIRES_MS - NOW_MS) / 60000 ))
-    log "Token истекает через ${MINS_LEFT} мин — форсирую refresh"
+    log "Token expires in ${MINS_LEFT} min — forcing refresh"
     echo "ping" | "$CLAUDE_BIN" --print --model haiku >/dev/null 2>&1
     CREDS=$(security find-generic-password -s "Claude Code-credentials" -a "$USER" -w 2>/dev/null)
     NEW_EXPIRES_MS=$(echo "$CREDS" | /usr/bin/python3 -c "
@@ -493,10 +495,10 @@ try: print(json.loads(sys.stdin.read())['claudeAiOauth']['expiresAt'])
 except Exception: print(0)
 " 2>/dev/null)
     if [ "$NEW_EXPIRES_MS" -le "$EXPIRES_MS" ]; then
-        log "WARN: refresh не сработал. Заливаю текущий токен как есть."
+        log "WARN: refresh didn't take. Pushing current token as-is."
     else
         NEW_MINS=$(( (NEW_EXPIRES_MS - NOW_MS) / 60000 ))
-        log "Refresh OK: новый токен живёт ${NEW_MINS} мин"
+        log "Refresh OK: new token good for ${NEW_MINS} min"
     fi
 fi
 
@@ -504,30 +506,30 @@ ssh -p "$SSH_PORT" -i "$SSH_KEY" -o ConnectTimeout=10 -o StrictHostKeyChecking=n
     "echo '$CREDS' > $VPS_CREDS && chown edgelab:edgelab $VPS_CREDS && systemctl restart claude-gateway" 2>/dev/null
 
 if [ $? -ne 0 ]; then
-    log "ERROR: SSH не удался"
+    log "ERROR: SSH failed"
     exit 1
 fi
 
-log "OK: credentials обновлены, claude-gateway перезапущен"
+log "OK: credentials updated, claude-gateway restarted"
 
-# Ждём пока gateway поднимется
+# Wait for the gateway to come up
 sleep 5
 
 STATUS=$(ssh -p "$SSH_PORT" -i "$SSH_KEY" -o ConnectTimeout=10 -o StrictHostKeyChecking=no "$VPS" \
     "systemctl is-active claude-gateway" 2>/dev/null)
 
 if [ "$STATUS" = "active" ]; then
-    log "OK: claude-gateway активен"
+    log "OK: claude-gateway active"
 else
-    log "ERROR: claude-gateway не поднялся (статус: $STATUS)"
+    log "ERROR: claude-gateway didn't come up (status: $STATUS)"
 fi
 ```
 
-> ⚠️ **Для нашего VPS** (security hardening — порт SSH перенесён на 2222) — экспортируй `SSH_PORT` перед запуском, либо положи константу прямо в скрипт:
+> ⚠️ **If your VPS uses a non-standard SSH port** — export `SSH_PORT` before running, or hardcode the constant:
 > ```bash
 > SSH_PORT="${SSH_PORT:-2222}"
 > ```
-> Если используешь `~/.ssh/config` алиас `Host vps` из Шага 1 — можно вместо переменных `SSH_PORT`/`SSH_KEY` использовать `VPS="vps"` и `ssh "$VPS" ...` без флагов.
+> If you're using the `~/.ssh/config` alias `Host vps` from Step 1, you can drop `SSH_PORT`/`SSH_KEY` entirely and just use `VPS="vps"` with `ssh "$VPS" ...`.
 
 **LaunchAgent** `~/Library/LaunchAgents/com.local.update-vps-credentials.plist`:
 
@@ -557,49 +559,49 @@ chmod +x ~/.claude/scripts/update-vps-credentials.sh
 launchctl load ~/Library/LaunchAgents/com.local.update-vps-credentials.plist
 ```
 
-Запускается каждый час и при каждом старте Mac. Лог: `~/.claude/storage/vps-credentials-update.log`.
+Runs every hour and at every Mac startup. Log: `~/.claude/storage/vps-credentials-update.log`.
 
-> ⚠️ `accessToken` живёт ~8 часов — VPS не может обновить его сам (Cloudflare блокирует refresh-endpoint с дата-центров). Интервал 1 час + pre-flight refresh из скрипта выше гарантируют, что на VPS всегда лежит токен с запасом минимум ~7 часов до истечения, даже если Mac много дней простаивал.
+> ⚠️ `accessToken` lives ~8 hours — the VPS can't refresh it on its own (Cloudflare blocks the refresh endpoint from datacenter IPs). The 1-hour interval + pre-flight refresh from the script above guarantee the VPS always has a token with at least ~7 hours of life left, even if the Mac sat idle for many days.
 
-### Ручное обновление токена
+### Manual token refresh
 
-Если бот сломался и нужно обновить прямо сейчас — проще всего запустить скрипт обновления вручную, он переиспользует pre-flight refresh:
+If the bot broke and you need to refresh right now — easiest is to run the update script manually, it'll reuse the pre-flight refresh:
 
 ```bash
 bash ~/.claude/scripts/update-vps-credentials.sh
 tail -5 ~/.claude/storage/vps-credentials-update.log
 ```
 
-Если скрипта ещё нет — одноразовая команда:
+If you don't have the script yet — a one-off command:
 
 ```bash
-# Сначала форсируем свежий токен на Mac (если давно не использовали claude):
+# First, force a fresh token on the Mac (in case claude hasn't been used in a while):
 echo ping | claude --print --model haiku >/dev/null
 
 CREDS=$(security find-generic-password -s "Claude Code-credentials" -a "$USER" -w)
-ssh root@IP_АДРЕС "echo '$CREDS' > /home/edgelab/.claude/.credentials.json && chown edgelab:edgelab /home/edgelab/.claude/.credentials.json && systemctl restart claude-gateway"
+ssh root@VPS_IP "echo '$CREDS' > /home/edgelab/.claude/.credentials.json && chown edgelab:edgelab /home/edgelab/.claude/.credentials.json && systemctl restart claude-gateway"
 ```
 
-### Диагностика: бот в Telegram молчит / `claude exit 1`
+### Diagnostics: bot on Telegram is silent / `claude exit 1`
 
-Симптом неоднозначный — за ним стоят четыре типичные причины: протухший токен, не тот `claude` бинарь, повреждённые credentials, и упёршаяся в лимит сессия. Проходи проверки по порядку.
+The symptom is ambiguous — there are four typical causes: an expired token, the wrong `claude` binary, broken credentials, and a session that hit its size cap. Walk through the checks in order.
 
-**Проверка 1 — токен на VPS протух?**
+**Check 1 — is the token on the VPS expired?**
 
 ```bash
-ssh root@IP_АДРЕС 'runuser -u edgelab -- python3 -c "
+ssh root@VPS_IP 'runuser -u edgelab -- python3 -c "
 import json
 from datetime import datetime, timezone
 d = json.load(open(\"/home/edgelab/.claude/.credentials.json\"))
 exp = datetime.fromtimestamp(d[\"claudeAiOauth\"][\"expiresAt\"]/1000, timezone.utc)
 now = datetime.now(timezone.utc)
 print(f\"expiresAt: {exp.isoformat()}\")
-print(f\"осталось: {(exp-now).total_seconds()/60:+.0f} мин\")"'
+print(f\"remaining: {(exp-now).total_seconds()/60:+.0f} min\")"'
 ```
 
-Если «осталось: -42 мин» (отрицательное число) — токен протух, обнови скриптом выше.
+If "remaining: -42 min" (negative) — the token has expired, refresh it with the script above.
 
-Для сравнения — состояние Keychain на Mac:
+For comparison — the state of Keychain on the Mac:
 
 ```bash
 security find-generic-password -s "Claude Code-credentials" -a "$USER" -w | /usr/bin/python3 -c "
@@ -608,79 +610,79 @@ from datetime import datetime, timezone
 d = json.loads(sys.stdin.read())
 exp = datetime.fromtimestamp(d['claudeAiOauth']['expiresAt']/1000, timezone.utc)
 now = datetime.now(timezone.utc)
-print(f'Mac Keychain expiresAt: {exp.isoformat()}, осталось: {(exp-now).total_seconds()/60:+.0f} мин')"
+print(f'Mac Keychain expiresAt: {exp.isoformat()}, remaining: {(exp-now).total_seconds()/60:+.0f} min')"
 ```
 
-Если Mac свежий, а VPS старый — hourly sync не отработал (проверь `~/.claude/storage/vps-credentials-update.log`), запусти руками.
+If the Mac is fresh but the VPS is stale — hourly sync didn't run (check `~/.claude/storage/vps-credentials-update.log`), trigger it manually.
 
-**Проверка 2 — какой `claude` бинарь подхватывается на VPS?**
+**Check 2 — which `claude` binary does the VPS pick up?**
 
 ```bash
-ssh root@IP_АДРЕС 'which claude; ls -la /usr/bin/claude /usr/local/bin/claude 2>/dev/null; readlink -f /home/edgelab/.local/bin/claude'
+ssh root@VPS_IP 'which claude; ls -la /usr/bin/claude /usr/local/bin/claude 2>/dev/null; readlink -f /home/edgelab/.local/bin/claude'
 ```
 
-Если в `/usr/bin/claude` есть симлинк, ведущий не в `/home/edgelab/.local/lib/...`, а куда-то ещё — это root-инсталляция перекрыла edgelab. Удали её:
+If `/usr/bin/claude` is a symlink pointing somewhere other than `/home/edgelab/.local/lib/...` — a root install has shadowed edgelab's. Remove it:
 ```bash
-ssh root@IP_АДРЕС 'npm uninstall -g @anthropic-ai/claude-code; rm -f /usr/bin/claude /usr/local/bin/claude'
+ssh root@VPS_IP 'npm uninstall -g @anthropic-ai/claude-code; rm -f /usr/bin/claude /usr/local/bin/claude'
 ```
 
-**Проверка 3 — прямой запуск `claude` от edgelab (видим настоящую ошибку из stderr):**
+**Check 3 — run `claude` directly as edgelab (see the real stderr):**
 
 ```bash
-ssh root@IP_АДРЕС "runuser -u edgelab -- bash -lc 'echo ping | /home/edgelab/.local/bin/claude --print 2>&1' | head -20"
+ssh root@VPS_IP "runuser -u edgelab -- bash -lc 'echo ping | /home/edgelab/.local/bin/claude --print 2>&1' | head -20"
 ```
 
-Расшифровка частых ответов:
-- `401 Invalid authentication credentials` → токен истёк, см. Проверку 1.
-- `Not logged in` → credentials либо отсутствуют, либо `$HOME` указывает не туда (если запускал через `su -` без полного login shell — попробуй `runuser`).
-- `[gateway error: claude exit 1]` в TG, а в журнале ровно `claude exit 1:` без текста → запусти Проверку 3, она покажет настоящий stderr.
+Decoder for common responses:
+- `401 Invalid authentication credentials` → token expired, see Check 1.
+- `Not logged in` → credentials either missing, or `$HOME` is pointing at the wrong place (if you ran via `su -` without a full login shell — try `runuser`).
+- `[gateway error: claude exit 1]` in Telegram, and exactly `claude exit 1:` with no message in the journal → run Check 3, it'll show the real stderr.
 
-**Проверка 4 — не разрослась ли сессия?**
+**Check 4 — has the session grown too large?**
 
 ```bash
-ssh root@IP_АДРЕС 'ls -lhS /home/edgelab/.claude/projects/*/*.jsonl | head -5'
+ssh root@VPS_IP 'ls -lhS /home/edgelab/.claude/projects/*/*.jsonl | head -5'
 ```
 
-Если активный jsonl > 3 МБ — упёрлись в `CC_SESSION_MAX_MB`. Бот должен возвращать «Контекст переполнен, /reset force». Если возвращает что-то другое — версия gateway.py без hard cap, см. блок в Шаге 4.
+If the active jsonl is > 3 MB — you've hit `CC_SESSION_MAX_MB`. The bot should be replying "Context full, /reset force". If it's replying with something else — your gateway.py version doesn't have the hard cap; see the Step 4 block.
 
-### Команды управления
+### Management commands
 
 ```bash
-# Статус
+# Status
 ssh root@IP systemctl status claude-gateway
 
-# Логи (последние 50 строк)
+# Logs (last 50 lines)
 ssh root@IP journalctl -u claude-gateway -n 50
 
-# Перезапуск
+# Restart
 ssh root@IP systemctl restart claude-gateway
 ```
 
-### Очистка сессии: только через `/reset force`, не `rm jsonl`
+### Session cleanup: only via `/reset force`, not `rm jsonl`
 
-claude-gateway хранит для каждого чата **две** связанные сущности:
-1. сам файл сессии `~/.claude/projects/-home-edgelab--claude/<UUID>.jsonl`;
-2. парные state-файлы gateway `/home/edgelab/claude-gateway/state/sid-agent-<chat_id>.{txt,first}` (UUID активной сессии + маркер).
+claude-gateway keeps **two** linked entities per chat:
+1. the session file itself: `~/.claude/projects/-home-edgelab--claude/<UUID>.jsonl`;
+2. the gateway's paired state files: `/home/edgelab/claude-gateway/state/sid-agent-<chat_id>.{txt,first}` (active session UUID + a marker).
 
-Если удалить **только** jsonl (например, чтобы «очистить контекст» руками) — state останется и при следующем сообщении gateway запустит `claude --resume <UUID>` на несуществующий файл. Claude вернёт exit=1, бот ответит `[gateway error: claude exit 1]` на каждый твой запрос. Это не лечится автоматически — только ручным удалением state.
+If you delete **only** the jsonl (to "clear context" manually) — the state files remain, and on your next message the gateway runs `claude --resume <UUID>` on a missing file. Claude returns exit=1, and the bot replies `[gateway error: claude exit 1]` to every message after that. It doesn't fix itself automatically — only manual removal of the state file recovers it.
 
-**Правильный способ очистки контекста — команда `/reset force` боту в Telegram.** Gateway сам удалит и jsonl, и оба state-файла, и следующее сообщение создаст новую сессию.
+**The right way to clear context is the `/reset force` command to the bot in Telegram.** The gateway will remove the jsonl, both state files, and the next message will start a fresh session.
 
-Если по какой-то причине пришлось почистить jsonl руками — почисти и state:
+If for some reason you did clean the jsonl manually — clean the state files too:
 ```bash
 ssh root@IP 'rm -f /home/edgelab/claude-gateway/state/sid-agent-123456789.{txt,first}'
-# (123456789 — твой Telegram chat_id, замени на свой; узнать у @userinfobot)
+# (123456789 is your Telegram chat_id, replace it; get yours from @userinfobot)
 ```
 
-### Мониторинг — алерт когда бот замолчит
+### Monitoring — get pinged when the bot dies
 
-В фоне полезно иметь автоматический алерт «бот сломан». Подойдёт один из двух подходов:
+It's worth having an automatic "bot broken" alert in the background. One of two approaches works:
 
-**Вариант 1 — system-check.sh на Mac.** Если у тебя уже запускается такой скрипт при старте сессии Claude Code (через SessionStart hook) или по cron — добавь блок проверки `expiresAt` на VPS:
+**Option 1 — system-check.sh on the Mac.** If you already run such a script at the start of your Claude Code session (via SessionStart hook) or via cron — add a block that checks `expiresAt` on the VPS:
 
 ```bash
-# В system-check.sh
-EXP_LEFT=$(ssh -o ConnectTimeout=5 root@IP_АДРЕС \
+# In system-check.sh
+EXP_LEFT=$(ssh -o ConnectTimeout=5 root@VPS_IP \
     'runuser -u edgelab -- python3 -c "
 import json
 from datetime import datetime, timezone
@@ -689,13 +691,13 @@ exp = datetime.fromtimestamp(d[\"claudeAiOauth\"][\"expiresAt\"]/1000, timezone.
 print(int((exp - datetime.now(timezone.utc)).total_seconds() / 60))
 " 2>/dev/null')
 if [ -n "$EXP_LEFT" ] && [ "$EXP_LEFT" -lt 30 ]; then
-    ISSUES+=("🔑 VPS Claude token истекает через ${EXP_LEFT} мин — проверь sync")
+    ISSUES+=("🔑 VPS Claude token expires in ${EXP_LEFT} min — check the sync")
 fi
 ```
 
-При проблеме `ISSUES` уходит в Telegram-алерт. Cooldown 24ч через flag-файл — чтобы не спамить.
+When there's a problem, `ISSUES` is sent as a Telegram alert. A 24h cooldown via a flag file keeps it from spamming.
 
-**Вариант 2 — cron на самом VPS.** Раз в 15 минут проверяем что credentials свежие, шлём алерт если протухло >10 минут и hourly sync не отработал:
+**Option 2 — cron on the VPS itself.** Every 15 minutes check that credentials are fresh; alert if expired by >10 minutes and the hourly sync didn't run:
 
 ```bash
 cat > /root/check-claude-token.sh << 'EOF'
@@ -711,7 +713,7 @@ if [ "$EXP" -lt -600 ]; then
     if [ ! -f "$FLAG" ] || [ $(( $(date +%s) - $(stat -c %Y "$FLAG") )) -gt 86400 ]; then
         curl -s "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" \
             -d "chat_id=${TG_CHAT}" \
-            -d "text=⚠️ VPS Claude token протух $((-EXP / 60)) мин назад, hourly sync не работает"
+            -d "text=⚠️ VPS Claude token expired $((-EXP / 60)) min ago, hourly sync isn't running"
         touch "$FLAG"
     fi
 fi
@@ -720,25 +722,25 @@ chmod +x /root/check-claude-token.sh
 (crontab -l 2>/dev/null; echo "*/15 * * * * /root/check-claude-token.sh") | crontab -
 ```
 
-Вариант 1 предпочтительнее: проверка идёт с Mac, и если SSH к VPS лёг — тоже сразу узнаешь.
+Option 1 is preferred: the check runs from the Mac, and if SSH to the VPS dies — you find out immediately.
 
 ---
 
-## Опционально: двусторонняя синхронизация базы знаний
+## Optional: bidirectional knowledge-base sync
 
-По умолчанию Claude Code на VPS ничего не знает о тебе. Чтобы он знал контекст — кто ты, какие проекты, как с тобой работать — нужно настроить синхронизацию.
+By default, Claude Code on the VPS knows nothing about you. To give it context — who you are, your projects, how to work with you — set up syncing.
 
-**Архитектура:** Mac ↔ VPS, каждые 2 часа автоматически.  
-Правки в памяти с Mac попадают на VPS и наоборот — если редактировал контекст через Telegram-бота, изменения вернутся на Mac.
+**Architecture:** Mac ↔ VPS, every 2 hours, automatic.
+Edits to memory on the Mac land on the VPS and vice versa — if you edited context via the Telegram bot, the changes come back to the Mac.
 
-**Защита от утечки паролей:** скрипт перед отправкой автоматически сканирует все файлы памяти на признаки секретных данных (`password`, `token`, `api_key`, `sk-` и др.) и исключает подозрительные файлы из синхронизации с предупреждением в лог.
+**Leak protection:** before sending, the script auto-scans all memory files for signs of secrets (`password`, `token`, `api_key`, `sk-`, etc.) and excludes suspicious files from sync with a warning in the log.
 
-### Шаг 1: Скрипт двусторонней синхронизации на Mac
+### Step 1: Bidirectional sync script on the Mac
 
 ```bash
 cat > ~/sync-memory-to-vps.sh << 'SCRIPT'
 #!/bin/bash
-VPS="root@IP_АДРЕС"
+VPS="root@VPS_IP"
 LOCAL_MEMORY="$HOME/.claude/projects/-Users-$(whoami)/memory/"
 REMOTE_DIR="/home/edgelab/claude_memory/"
 LOG="$HOME/.claude/storage/sync-memory.log"
@@ -748,7 +750,7 @@ log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $1" | tee -a "$LOG"; }
 ALWAYS_EXCLUDE=("credentials.md" "vps-credentials.md")
 
 SENSITIVE_PATTERNS=(
-    'password\s*[:=]' 'пароль\s*[:=]' 'passwd\s*[:=]' 'secret\s*[:=]'
+    'password\s*[:=]' 'passwd\s*[:=]' 'secret\s*[:=]'
     'api_key\s*[:=]' 'apikey\s*[:=]' 'access_token\s*[:=]' 'auth_token\s*[:=]'
     'Bearer [A-Za-z0-9_\-\.]{20,}' 'sk-[A-Za-z0-9]{20,}'
     'token.*[:=].*[A-Za-z0-9_\-]{30,}' '[0-9]{8,}:[A-Za-z0-9_\-]{30,}'
@@ -765,7 +767,7 @@ check_sensitive() {
         for pattern in "${SENSITIVE_PATTERNS[@]}"; do
             if grep -qiE "$pattern" "$f" 2>/dev/null; then
                 found_files+=("$fname")
-                log "⚠️  СТОП: чувствительные данные в $fname (паттерн: $pattern) — исключён"
+                log "⚠️  STOP: sensitive data in $fname (pattern: $pattern) — excluded"
                 break
             fi
         done
@@ -773,10 +775,10 @@ check_sensitive() {
     echo "${found_files[@]}"
 }
 
-log "=== Синхронизация памяти ==="
-log "Проверка на чувствительные данные..."
+log "=== Memory sync ==="
+log "Scanning for sensitive data..."
 SENSITIVE_FILES=($(check_sensitive "$LOCAL_MEMORY"))
-[ ${#SENSITIVE_FILES[@]} -gt 0 ] && log "⚠️  Исключено файлов: ${#SENSITIVE_FILES[@]}"
+[ ${#SENSITIVE_FILES[@]} -gt 0 ] && log "⚠️  Excluded files: ${#SENSITIVE_FILES[@]}"
 
 EXCLUDE_ARGS=()
 for f in "${ALWAYS_EXCLUDE[@]}" "${SENSITIVE_FILES[@]}"; do EXCLUDE_ARGS+=("--exclude=$f"); done
@@ -784,18 +786,18 @@ for f in "${ALWAYS_EXCLUDE[@]}" "${SENSITIVE_FILES[@]}"; do EXCLUDE_ARGS+=("--ex
 log "Mac → VPS..."
 rsync -avz "${EXCLUDE_ARGS[@]}" -e "ssh -o StrictHostKeyChecking=no" \
     "$LOCAL_MEMORY" "$VPS:$REMOTE_DIR" >> "$LOG" 2>&1
-[ $? -eq 0 ] && log "Mac → VPS: OK" || log "Mac → VPS: ОШИБКА"
+[ $? -eq 0 ] && log "Mac → VPS: OK" || log "Mac → VPS: ERROR"
 
 log "VPS → Mac..."
 rsync -avz "${EXCLUDE_ARGS[@]}" -e "ssh -o StrictHostKeyChecking=no" \
     "$VPS:$REMOTE_DIR" "$LOCAL_MEMORY" >> "$LOG" 2>&1
-[ $? -eq 0 ] && log "VPS → Mac: OK" || log "VPS → Mac: ОШИБКА"
+[ $? -eq 0 ] && log "VPS → Mac: OK" || log "VPS → Mac: ERROR"
 
 UPDATED_AT=$(date '+%Y-%m-%d %H:%M')
 ALL_EXCLUDE="${ALWAYS_EXCLUDE[*]} ${SENSITIVE_FILES[*]}"
 ssh -o StrictHostKeyChecking=no "$VPS" "
   SKIP_LIST='$ALL_EXCLUDE'
-  { echo '# Контекст — база знаний владельца'; echo '# Обновлено: $UPDATED_AT'
+  { echo '# Context — owner knowledge base'; echo '# Updated: $UPDATED_AT'
     for f in /home/edgelab/claude_memory/*.md; do
       fname=\$(basename \$f); skip=0
       for excl in \$SKIP_LIST MEMORY.md; do [ \"\$fname\" = \"\$excl\" ] && skip=1 && break; done
@@ -805,16 +807,16 @@ ssh -o StrictHostKeyChecking=no "$VPS" "
   chown edgelab:edgelab /home/edgelab/.claude/CLAUDE.md
 " >> "$LOG" 2>&1
 
-log "CLAUDE.md обновлён"; log "=== Готово ==="
+log "CLAUDE.md updated"; log "=== Done ==="
 SCRIPT
 chmod +x ~/sync-memory-to-vps.sh
 ```
 
-> ⚠️ Замени `IP_АДРЕС` на IP своего VPS.  
-> ⚠️ `credentials.md` и `vps-credentials.md` исключены всегда.  
-> ⚠️ Если добавишь файл с секретами под другим именем — скрипт автоматически его обнаружит и заблокирует. Проверь лог: `tail ~/.claude/storage/sync-memory.log`
+> ⚠️ Replace `VPS_IP` with your VPS IP.
+> ⚠️ `credentials.md` and `vps-credentials.md` are always excluded.
+> ⚠️ If you add a file with secrets under a different name — the script will detect it and block automatically. Check the log: `tail ~/.claude/storage/sync-memory.log`
 
-### Шаг 2: LaunchAgent — каждые 2 часа
+### Step 2: LaunchAgent — every 2 hours
 
 ```bash
 cat > ~/Library/LaunchAgents/com.local.sync-memory.plist << 'EOF'
@@ -839,31 +841,31 @@ EOF
 launchctl load ~/Library/LaunchAgents/com.local.sync-memory.plist
 ```
 
-Замени `YOUR_USER` на имя пользователя Mac (узнать: `whoami` в терминале). После загрузки синхронизация запустится сразу и затем каждые 2 часа.
+Replace `YOUR_USER` with your Mac username (run `whoami` in the terminal). After loading, the sync runs immediately and then every 2 hours.
 
-### Как запустить синхронизацию вручную
+### How to trigger sync manually
 
-Автоматическая синхронизация идёт по LaunchAgent каждые 2 часа. Если нужно прямо сейчас — напиши боту в Telegram:
-
-```
-Синхронизируй память
-```
-
-Claude Code на VPS запустит скрипт синхронизации сам. Это работает потому что Claude понимает команды на естественном языке и имеет доступ к bash.
-
-Аналогично можно написать Mac-версии Claude Code:
+Automatic sync runs every 2 hours via LaunchAgent. If you need it right now — message the bot on Telegram:
 
 ```
-Синхронизируй память с VPS
+Sync memory
+```
+
+Claude Code on the VPS will run the sync script itself. This works because Claude understands natural-language commands and has bash access.
+
+You can do the same on the Mac side:
+
+```
+Sync memory with VPS
 ```
 
 ---
 
-### Шаг 3 (опционально): Автохук при каждом запросе
+### Step 3 (optional): Auto-hook on every request
 
-Если хочешь чтобы синхронизация запускалась **автоматически при каждом сообщении боту** — можно добавить хук. По умолчанию это не нужно: LaunchAgent каждые 2 часа справляется, а ручная команда «Синхронизируй память» решает остальное.
+If you want sync to run **automatically with every message to the bot** — add a hook. By default this isn't necessary: the every-2-hours LaunchAgent is enough, and a manual "Sync memory" handles the rest.
 
-Хук добавит ~2-5 секунд к каждому ответу бота (rsync по SSH). Включай только если нужна гарантия что память всегда актуальна.
+The hook adds 2–5 seconds to each bot reply (rsync over SSH). Enable only if you need a guarantee that memory is always fresh.
 
 ```bash
 cat > /home/edgelab/.claude/settings.json << 'EOF'
@@ -883,15 +885,15 @@ EOF
 chown edgelab:edgelab /home/edgelab/.claude/settings.json
 ```
 
-Замени `YOUR_MAC_USER`, `YOUR_MAC_IP`, `YOUR_USER` на свои значения. Mac должен быть доступен по SSH с VPS.
+Replace `YOUR_MAC_USER`, `YOUR_MAC_IP`, `YOUR_USER` with your values. The Mac must be reachable over SSH from the VPS.
 
-**Лог синхронизации на VPS:**
+**Sync log on the VPS:**
 
 ```bash
 tail -f /home/edgelab/sync-memory.log
 ```
 
-**Лог синхронизации Mac→VPS:**
+**Sync log on the Mac (Mac→VPS):**
 
 ```bash
 tail -f ~/.claude/storage/sync-memory.log
@@ -899,47 +901,47 @@ tail -f ~/.claude/storage/sync-memory.log
 
 ---
 
-## Что сделано иначе по сравнению с оригинальным гайдом EdgeLab
+## What's different from the official EdgeLab guide
 
-| Проблема в оригинале | Наше решение |
+| Problem in the original | Our fix |
 |---|---|
-| Шаг 4 падает молча (sh vs bash) | Ручная установка через npm |
-| Шаг 8 обрывает SSH без предупреждения | Переподключаемся и продолжаем |
-| Шаг 9 не выполняется из-за UFW | Создаём systemd сервис вручную |
-| `claude auth login` → 400 ошибка | Копируем credentials с Mac через Keychain |
-| OAuth `accessToken` истекает каждые ~8 часов | LaunchAgent автообновляет каждый час + pre-flight refresh форсирует свежий токен на Mac перед заливом на VPS |
-| edgelab не имеет прав на системные файлы | `NOPASSWD: ALL` в sudoers (Шаг 2.5) |
-| VPS не знает контекст о проектах | Двусторонняя синхронизация памяти каждые 2ч |
+| Step 4 silently fails (sh vs bash) | Manual install via npm |
+| Step 8 drops SSH without warning | Reconnect and continue |
+| Step 9 doesn't run because of UFW | Create the systemd service manually |
+| `claude auth login` → 400 error | Copy credentials from the Mac via Keychain |
+| OAuth `accessToken` expires every ~8 hours | LaunchAgent auto-refreshes hourly + pre-flight refresh forces a fresh token on the Mac before pushing to the VPS |
+| edgelab has no rights to system files | `NOPASSWD: ALL` in sudoers (Step 2.5) |
+| The VPS doesn't know your project context | Bidirectional memory sync every 2h |
 
 ---
 
-## Архитектура и ограничения
+## Architecture and limitations
 
-**Что умеет Claude Code на VPS:**
-- Читать и писать файлы на сервере
-- Запускать bash-команды
-- Редактировать код
-- Управлять агентами и ботами
+**What Claude Code can do on the VPS:**
+- Read and write files on the server
+- Run bash commands
+- Edit code
+- Manage agents and bots
 
-**Ограничения:**
-- OAuth не работает напрямую с IP дата-центров — Cloudflare блокирует `claude.ai/oauth/token` с datacenter ASN
-- `accessToken` истекает каждые ~8 часов — решается LaunchAgent + pre-flight refresh (раздел «Обслуживание»)
-- Доступ — через allowlist по ID: `allowlist_user_ids` для личных чатов, `allowlist_group_ids` для групп (см. Шаг 3). Несколько ID — через запятую: `[ID1, ID2]`
+**Limitations:**
+- OAuth doesn't work directly from datacenter IPs — Cloudflare blocks `claude.ai/oauth/token` from datacenter ASNs
+- The `accessToken` expires every ~8 hours — solved by LaunchAgent + pre-flight refresh (see "Maintenance")
+- Access controlled by ID allowlists: `allowlist_user_ids` for DMs, `allowlist_group_ids` for groups (see Step 3). Multiple IDs go comma-separated: `[ID1, ID2]`
 
 ---
 
-## Лицензия
+## License
 
-[MIT](LICENSE) — используй, форкай, адаптируй. Если гайд помог — звезда репозитория мотивирует обновлять его дальше.
+[MIT](LICENSE) — use it, fork it, adapt it. If the guide helped — a repo star motivates me to keep it updated.
 
-## Обратная связь
+## Feedback
 
-Нашёл ошибку, протух workaround, появился новый подводный камень — открой [issue](../../issues) или PR. Особенно приветствуются:
-- подтверждения работы на других VPS-провайдерах (Hetzner, DigitalOcean, Vultr, OVH);
-- решения для других OS (Debian 12, Rocky/Alma, Arch);
-- альтернативы EdgeLab installer'у;
-- инсайты по работе с другими LLM-провайдерами через тот же gateway.
+Found a bug, a workaround that doesn't work anymore, a new gotcha — open an [issue](../../issues) or PR. Especially welcome:
+- confirmations on other VPS providers (Hetzner, DigitalOcean, Vultr, OVH);
+- solutions for other OS (Debian 12, Rocky/Alma, Arch);
+- alternatives to the EdgeLab installer;
+- insights on running other LLM providers through the same gateway.
 
-## Автор
+## Author
 
-[**@NeiroLeto**](https://t.me/NeiroLeto) — Telegram-канал про AI-автоматизации, Claude Code, агенты и боты. Разборы реальных кейсов: что я строю, что ломается, как чиню. Если этот гайд оказался полезен — подписывайся, там регулярно появляются такие же подробные разборы.
+[**@NeiroLeto**](https://t.me/NeiroLeto) — Telegram channel about AI automation, Claude Code, agents and bots (in Russian). Walkthroughs of real cases: what I'm building, what breaks, how I fix it. If this guide helped — subscribe, there are more deep-dives like this regularly.
