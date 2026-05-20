@@ -1,0 +1,15 @@
+# macOS
+.DS_Store
+
+# Editors
+.vscode/
+.idea/
+*.swp
+
+# Locally generated (если решишь сюда положить скрипты с заполненными данными)
+*.local
+*.local.sh
+.env
+.env.*
+credentials.json
+.credentials.json
